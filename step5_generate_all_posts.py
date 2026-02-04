@@ -47,15 +47,15 @@ def load_tasks_from_plan(plan_csv: Path) -> list[dict]:
     return tasks
 
 
-def iter_html_files_from_plan(tasks: list[dict], base_dir: Path) -> Iterable[tuple[str, Path]]:
+def iter_html_files_from_plan(tasks: list[dict], plan_dir: Path):
     """
     Yield (thread_id, html_path) in plan order.
 
-    Rules:
-    - If outfile is absolute -> use it
-    - Else if outfile already starts with base_dir name (e.g. 'data\\...') -> resolve from CWD
-      (so we DON'T produce data\\data\\...)
-    - Else -> resolve relative to base_dir
+    Resolution strategy:
+    1) absolute path -> use it
+    2) try CWD/outfile (handles 'data\\runs\\...' style)
+    3) try plan_dir/outfile
+    4) try plan_dir.parent/outfile (sometimes relative to run root)
     """
     cwd = Path.cwd()
 
@@ -66,16 +66,27 @@ def iter_html_files_from_plan(tasks: list[dict], base_dir: Path) -> Iterable[tup
             continue
 
         p = Path(outfile)
-
         if p.is_absolute():
             yield tid, p
             continue
 
-        # outfile like "data\\thread_...html" and base_dir is "data"
-        if p.parts and p.parts[0].lower() == base_dir.name.lower():
-            yield tid, (cwd / p)
-        else:
-            yield tid, (base_dir / p)
+        cand1 = cwd / p
+        if cand1.exists():
+            yield tid, cand1
+            continue
+
+        cand2 = plan_dir / p
+        if cand2.exists():
+            yield tid, cand2
+            continue
+
+        cand3 = plan_dir.parent / p
+        if cand3.exists():
+            yield tid, cand3
+            continue
+
+        # fallback (keeps behavior deterministic)
+        yield tid, cand1
 
 
 def main():
@@ -97,12 +108,12 @@ def main():
     if args.plan:
         plan_path = Path(args.plan)
         tasks = load_tasks_from_plan(plan_path)
-        base_dir = plan_path.parent
+        plan_dir = plan_path.parent
 
         print(f"[PLAN] {plan_path} tasks={len(tasks)}")
 
         with out_path.open("w", encoding="utf-8") as out:
-            for tid, html_file in iter_html_files_from_plan(tasks, base_dir):
+            for tid, html_file in iter_html_files_from_plan(tasks, plan_dir):
                 if not html_file.exists():
                     print(f"[MISS] {html_file}")
                     continue
